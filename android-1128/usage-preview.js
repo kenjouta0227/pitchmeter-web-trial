@@ -23,7 +23,7 @@
     function state() {
       try {
         const d = read(), p = month(now()), a = session && d.pending[session];
-        return { tier, live: base(d,p) + liveAds(d).length + (a && (a.kind==='ad' || a.period===p) ? 1 : 0), karaoke: karaAds(d).length, mix: mixBase(d,p) + (tier==='plus' ? 0 : mixAds(d).length), liveMix: liveMixBase(d,p), active: !!a, available: true };
+        return { tier, live: base(d,p) + liveAds(d).length + (a && (a.kind==='ad' || a.period===p) ? 1 : 0), karaoke: karaAds(d).length, mix: mixBase(d,p) + (tier==='full' ? 0 : mixAds(d).length), liveMix: liveMixBase(d,p) + (tier==='plus' ? liveAds(d).length : 0), active: !!a, available: true };
       } catch (_) { return {tier,live:0,karaoke:0,mix:0,liveMix:0,active:false,available:false}; }
     }
     let liveMixSession = null;
@@ -49,7 +49,7 @@
       state, uuid, finishLive,
       tier(t) { if (!['free','full','plus'].includes(t) || t===tier) return; tier=t; try { tabStorage.setItem(PLAN,t); } catch (_) {} },
       canStart() { const s=state(); return s.tier!=='free' || s.active || s.live>0; },
-      canKaraoke() { const s=state(); return s.tier==='full' || (s.tier==='free' && s.karaoke>0); },
+      canKaraoke() { const s=state(); return s.tier==='full' || ((s.tier==='free' || s.tier==='plus') && s.karaoke>0); },
       async startLive(stillWanted=()=>true) {
         if (!stillWanted()) return false;
         if (tier!=='free') return true;
@@ -73,15 +73,15 @@
           if (!stillWanted() || tier!=='plus') return false;
           if (liveMixSession) return true;
           const p=month(now());
-          if (liveMixBase(d,p)<=0) return false;
-          d.liveMixMonthly[p]=(d.liveMixMonthly[p]||0)+1;
+          if (liveMixBase(d,p)>0) d.liveMixMonthly[p]=(d.liveMixMonthly[p]||0)+1;
+          else { const ad=liveAds(d)[0]; if (!ad) return false; d.ads[ad].live=uuid(); }
           return {id: uuid()};
         }).then(r => { if (r && r.id) liveMixSession=r.id; return !!r; }); }
         catch (_) { return false; }
       },
       async earn(id) {
-        if (!identity(id) || tier!=='free') return false;
-        try { return !!(await change(d => { if (tier!=='free' || d.ads[id]) return false; d.ads[id]={live:null,kara:null,mix:null}; return true; })); } catch (_) { return false; }
+        if (!identity(id) || (tier!=='free' && tier!=='plus')) return false;
+        try { return !!(await change(d => { if ((tier!=='free' && tier!=='plus') || d.ads[id]) return false; d.ads[id]={live:null,kara:null,mix:null}; return true; })); } catch (_) { return false; }
       },
       hasMixResult(id) {
         if (!identity(id) || (tier!=='free' && tier!=='plus')) return false;
@@ -97,7 +97,7 @@
           if (tier!=='free' && tier!=='plus') return false;
           const p=month(now());
           if (mixBase(d,p)>0) d.mixMonthly[p]=(d.mixMonthly[p]||0)+1;
-          else if (tier==='free') { const ad=mixAds(d)[0]; if (!ad) return false; d.ads[ad].mix=id; }
+          else if (tier==='free' || tier==='plus') { const ad=mixAds(d)[0]; if (!ad) return false; d.ads[ad].mix=id; }
           else return false;
           d.mixResults[id]=p;
           return true;
@@ -106,9 +106,9 @@
       async revealScore(id, isShowing=()=>true) {
         if (!identity(id) || !isShowing()) return false;
         if (tier==='full') return true;
-        if (tier!=='free') return false;
+        if (tier!=='free' && tier!=='plus') return false;
         try { return !!(await change(d => {
-          if (!isShowing() || tier==='plus') return false;
+          if (!isShowing() || (tier!=='free' && tier!=='plus')) return false;
           if (tier==='full' || d.scores[id]) return true;
           const ad=karaAds(d)[0]; if (!ad) return false;
           d.ads[ad].kara=id; d.scores[id]=ad; return true;

@@ -36,10 +36,10 @@ function paintUsage(running = !!$('liveToggle').classList.contains('running')) {
   $('liveUsesLeft').textContent=plus ? s.liveMix : s.live;
   $('liveToggle').disabled=!running&&!usage.canStart();
   $('karaUsageGate').hidden=access||karaokeResult; $('karaUsageShell').hidden=!(access||karaokeResult);
-  $('karaUsageBalance').textContent=free ? 'カラオケ採点：残り' + s.karaoke + '回。結果表示で1回消費します。' : 'Full（動作確認用）';
-  $('karaUsagePrompt').textContent=free ? '無料版でも、試作広告を1回見終えると採点を1回お試しいただけます。' : 'Plusではご利用いただけません。試作プランでFullに切り替えて確認できます。';
+  $('karaUsageBalance').textContent=(free||plus) ? 'カラオケ採点：残り' + s.karaoke + '回。結果表示で1回消費します。' : 'Full（動作確認用）';
+  $('karaUsagePrompt').textContent=(free||plus) ? (free ? '無料版' : 'Plus') + 'でも、試作広告を1回見終えると採点を1回お試しいただけます。' : 'Plusではご利用いただけません。試作プランでFullに切り替えて確認できます。';
   file.refreshMix();
-  $('karaReward').hidden=!free; $('previewPlan').value=s.tier;
+  $('karaReward').hidden=!(free||plus); $('previewPlan').value=s.tier;
   if (tab==='karaoke' && access && !karaokeOpened) { karaokeOpened=true; $('karaFrame').src='karaoke/index.html?v=20261128and1128'; }
   if (!access && !karaokeResult && tab==='karaoke') karaPause();
 }
@@ -196,7 +196,7 @@ const ads = (() => {
     document.body.classList.toggle('has-banner', !$('adBanner').hidden || (S.banner && S.banner.enabled && covered()));
     $('adNative').hidden = !(S.native && S.native.enabled && !rewardBusy && !presenting);
     $('adReward').hidden = !(S.reward && S.reward.enabled);
-    $('rewardBtn').disabled = !file.rewardEligible() || rewardBusy || usage.state().tier!=='free';
+    $('rewardBtn').disabled = !file.rewardEligible() || rewardBusy || usage.state().tier==='full';
   }
   let rewardTimer = 0, rewardToken = null;
   const rewardModal = modal($('rewardPreview'), () => closeReward());
@@ -205,7 +205,7 @@ const ads = (() => {
     rewardModal.close(); update();
   }
   function rewardOpen() {
-    if (rewardBusy || !file.rewardEligible() || usage.state().tier!=='free') return;
+    if (rewardBusy || !file.rewardEligible() || usage.state().tier==='full') return;
     rewardBusy=true; rewardToken=usage.uuid(); const id=rewardToken;
     $('rewardPreviewWait').textContent='試作広告を表示中…'; $('rewardPreviewEarn').disabled=true; $('rewardPreviewResult').hidden=true;
     rewardModal.open('rewardPreviewClose'); update();
@@ -328,7 +328,7 @@ const file = (() => {
     $('mixReveal').disabled=!!task || mixWorking || !s.mix;
     $('mixAccess').textContent=!ready ? '' : !mixHasResult ? 'この素材ではミックスボイス判定を表示できませんでした。' :
       shown ? 'ミックスボイス判定を表示中' :
-      !s.mix ? (s.tier==='plus' ? '今月の素材ミックスボイス判定の残り回数がありません。' : '試作広告の視聴で判定を1回追加できます。音程メーターは引き続き使えます。') :
+      !s.mix ? (s.tier==='plus' ? '今月の素材ミックスボイス判定の残り回数がありません。試作広告の視聴で判定を1回追加できます。' : '試作広告の視聴で判定を1回追加できます。音程メーターは引き続き使えます。') :
       mixFailure || '';
     if (changed && ready) {
       if (!shown && output && output.kind!=='audio') { output=null; $('shareBtn').hidden=true; $('outDesc').hidden=true; }
