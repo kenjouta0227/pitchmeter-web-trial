@@ -18,11 +18,12 @@
       320 Hz 以上は、本番の声区の計算が 地声 と出した所は 地声 のまま。それ以外は 前後0.25秒の「芯の強いミックスの音色」が 33% 以上なら ミックス、それ以外は 裏声。
       リアルタイムは 少し前のAIの窓（約0.3秒遅れ）を 今の音が始まる前の窓なら使わない（前の裏声の窓で 次の地声を 裏声 にしない）。地声の保持 0.2→0.05秒、地声が出るまで 5→2フレーム。
    ⑧ 画面の決まりと判定を分ける: 画面は「針が真ん中より右の 裏声」を 裏声orミックス に書き換える（core.js GaugeTimeline / uraRightRegister）。改良版の 裏声 は「はっきりした裏声」として渡し、判定どおりに出す。
+   ⑨ 低い地声から 6半音以上 上に跳んで始まった 320〜440 Hz の音は、その音が続く間 裏声（2026-12-13 けんじょうさん「26秒から27秒が裏声なのに地声」C15 動画）。息漏れ以外。
    無音から始まる 地声、0.2 秒以上続く 地声 は遅れなく出る。 */
 (function (root) {
 'use strict';
 const C = root.PMCore; if (!C || C.__improve) return;
-const R = C.REG, IM = { mixFromHz: C.RC.gateMinF0, qChest: C.RC.soundModel.vetoP, q2Chest: C.RC.headSplit.clearQ, denseFrac: 0.5, denseWin: 0.25, denseH1H2: -6, denseHEff: 5, blipSec: 0.2, brCpp: 2.2, brH1H2: 3, brWin: 0.25, brMinN: 8, uraQ: 0.2, orQ: 0.07, orMinHz: 330, orFalHEff: 2, hEffW: 4, liveSlack: 0.05, liveAny: true, liveChestOn: 2, dfHz: 320, dfDen: 0.33, dfOn: true, liveBlip: 0.05, sureAll: true, dfKeepChest: true, dfCpp: Infinity, dfCppQ: 0.05, dfChestFirst: true };
+const R = C.REG, IM = { mixFromHz: C.RC.gateMinF0, qChest: C.RC.soundModel.vetoP, q2Chest: C.RC.headSplit.clearQ, denseFrac: 0.5, denseWin: 0.25, denseH1H2: -6, denseHEff: 5, blipSec: 0.2, brCpp: 2.2, brH1H2: 3, brWin: 0.25, brMinN: 8, uraQ: 0.2, orQ: 0.07, orMinHz: 330, orFalHEff: 2, hEffW: 4, liveSlack: 0.05, liveAny: true, liveChestOn: 2, dfHz: 320, dfDen: 0.33, dfOn: true, liveBlip: 0.05, sureAll: true, dfKeepChest: true, dfCpp: Infinity, dfCppQ: 0.05, dfChestFirst: true, leapOn: true, leapSt: 6, leapMin: 320, leapMax: 440, leapGap: 0.5, leapJoin: 0.2, leapJoinLive: 0.4, leapChestOnly: false };
 if (typeof process !== 'undefined' && process.env && process.env.IMP_OV) Object.assign(IM, JSON.parse(process.env.IMP_OV)); // 検証用（ブラウザでは使わない）
 C.__improve = IM;
 const isNon = (r) => r === R.mix || r === R.uraMix || r === R.falsetto || r === R.uraOrMix;
@@ -78,6 +79,17 @@ C.attachRegister = function (frames, mono, onProgress, personal, sound, beforeGa
     if (j - i < maxN && (isNon(before) || isNon(after))) { const r = isNon(before) ? before : after; for (let k = i; k < j; k++) { out[k].register = r; out[k].improved = 3; } }
     i = j - 1;
   }
+  // ⑨ 地声から 6半音以上 上に跳んで始まった 320〜440 Hz の音は、その音の間ずっと 裏声（息漏れ以外）
+  if (IM.leapOn) {
+    const mid = (h) => 69 + 12 * Math.log2(h / 440), runs = []; let cur = null;
+    for (let i = 0; i < out.length; i++) { const g = out[i]; if (!(g.hz > 0)) continue; const m = mid(g.hz);
+      if (!cur || g.seconds - cur.last > IM.leapJoin || Math.abs(m - cur.m) > 1.5) { cur = { a: i, b: i, last: g.seconds, m, hz: [] }; runs.push(cur); } else { cur.b = i; cur.last = g.seconds; cur.m = cur.m * 0.7 + m * 0.3; }
+      cur.hz.push(g.hz); }
+    for (const r of runs) { const hz = med(r.hz); if (!(hz >= IM.leapMin && hz <= IM.leapMax)) continue;
+      let p = r.a - 1; while (p >= 0 && !(out[p].hz > 0)) p--;
+      if (p < 0 || out[r.a].seconds - out[p].seconds > IM.leapGap || (IM.leapChestOnly && out[p].register !== R.chest) || out[p].hz > hz * Math.pow(2, -IM.leapSt / 12)) continue;
+      for (let k = r.a; k <= r.b; k++) if (out[k].hz > 0 && out[k].improved !== 4) { out[k].register = R.falsetto; out[k].improved = 10; } }
+  }
   // 画面の決まり（針が真ん中より右の 裏声 → 裏声orミックス）で 判定の 裏声 が書き換わらないように: 改良版の 裏声 は全部「はっきりした裏声」として渡す
   if (IM.sureAll) for (const g of out) if (g.register === R.falsetto && g.hz > 0) g.uraSure = true;
   return out;
@@ -114,6 +126,14 @@ P.finalize = function (f) {
   else if (g.hz > 0 && g.register === R.chest && pre !== R.chest && g.hz >= IM.mixFromHz) { g.register = R.mix; g.improved = 1; }
   else if (g.hz > 0 && g.register === R.none && g.hz < IM.mixFromHz && (IM.dfOn ? !(qa >= IM.uraQ) : (qok && q <= IM.qChest))) { g.register = R.chest; g.improved = 2; }
   if (IM.dfOn && g.hz >= IM.dfHz && g.improved !== 4 && bb && bb.d && !(IM.dfChestFirst && r0 === R.chest)) { const dd = frac(bb.d, i - w4, Math.min(i + 3, bb.d.length - 1)); if (dd >= IM.dfDen) { if (g.register !== R.mix && g.register !== R.uraMix) { g.register = R.mix; g.improved = 8; } } else if (g.register !== R.falsetto && dfUra(r0, qa, medW(bb.c, i - IM.hEffW, Math.min(i, bb.c.length - 1)))) { g.register = R.falsetto; g.improved = 9; } }
+  const LP = this.__lp || (this.__lp = { cT: -9, cHz: 0, leap: false, lT: -9, m: 0 });
+  if (IM.leapOn && g.hz > 0) {
+    const mm = 69 + 12 * Math.log2(g.hz / 440);
+    if (LP.leap && t - LP.lT <= IM.leapJoinLive && Math.abs(mm - LP.m) <= 1.5) { /* 同じ音が続く */ }
+    else if (run.start === t || LP.leap) LP.leap = g.hz >= IM.leapMin && g.hz <= IM.leapMax && t - LP.cT <= IM.leapGap && LP.cHz <= g.hz * Math.pow(2, -IM.leapSt / 12) && run.start === t;
+    if (LP.leap) { LP.lT = t; LP.m = mm; }
+    if (LP.leap && g.hz >= IM.leapMin && g.hz <= IM.leapMax && g.improved !== 4) { g.register = R.falsetto; g.improved = 10; }
+  }
   // ③ リアルタイム: 裏声・ミックス系の直後 0.2 秒以内の 地声 は前の判定のまま（その後も 地声 なら 地声 に変わる）
   //    地声 は 約0.1秒（liveChestOn フレーム）続いてから出す（一瞬だけの 地声 を出さない）
   const h = this.__hold || (this.__hold = { last: R.none, nonT: -9, cn: 0, cT: -9 });
@@ -123,6 +143,7 @@ P.finalize = function (f) {
     else if (g.register === R.chest && h.cn < IM.liveChestOn && h.last !== R.chest) { g.register = R.none; g.improved = 7; }
     else if (g.register !== R.none) { h.last = g.register; if (isNon(g.register)) h.nonT = t; }
   }
+  if (IM.leapOn && g.hz > 0 && !LP.leap && (g.register === R.chest || !IM.leapChestOnly)) { LP.cT = t; LP.cHz = g.hz; }
   if (IM.sureAll && g.register === R.falsetto && g.hz > 0) g.uraSure = true;
   return g;
 };
