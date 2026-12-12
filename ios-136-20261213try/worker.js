@@ -3,7 +3,7 @@
    process() = iOS LocalAudioPipeline.process (原音 / 歌声 / 歌声＋保守的補完, 出力音声 原音 / 歌声のみ / 伴奏のみ). */
 importScripts('core.js?v=20261212ios136b', '../preview-1123/sep.js?v=20261122tl4', 'sound.js?v=20261212ios136b');
 // 比較用の改良版（?improve=1）のときだけ: improve.js（本番の判定の後に3つだけ直す）。付けないときは本番 1.3.6 と同じ。
-if (new URL(self.location.href).searchParams.get('improve') === '1') importScripts('improve.js?v=20261213dr3');
+if (new URL(self.location.href).searchParams.get('improve') === '1') importScripts('improve.js?v=20261213dr4');
 let live = null, sessions = null, ortReady = null, cancelled = false, ortLib = null, soundReady = null, soundSession = null, liveSound = null, soundChain = Promise.resolve(), soundBusy = 0;
 function loadOrtLib() {
   if (ortLib) return ortLib;

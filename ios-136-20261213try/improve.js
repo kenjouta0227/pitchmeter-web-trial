@@ -19,11 +19,12 @@
       リアルタイムは 少し前のAIの窓（約0.3秒遅れ）を 今の音が始まる前の窓なら使わない（前の裏声の窓で 次の地声を 裏声 にしない）。地声の保持 0.2→0.05秒、地声が出るまで 5→2フレーム。
    ⑧ 画面の決まりと判定を分ける: 画面は「針が真ん中より右の 裏声」を 裏声orミックス に書き換える（core.js GaugeTimeline / uraRightRegister）。改良版の 裏声 は「はっきりした裏声」として渡し、判定どおりに出す。
    ⑨ 低い地声から 6半音以上 上に跳んで始まった 320〜440 Hz の音は、その音が続く間 裏声（2026-12-13 けんじょうさん「26秒から27秒が裏声なのに地声」C15 動画）。息漏れ以外。
+   ⑩ 裏声かミックスか際どい所は「裏声orミックス」（2026-12-13 けんじょうさん「絶妙なところは裏声orミックスに」）: 320 Hz 以上で、前後0.25秒の「芯の強いミックスの音色」の割合が 25〜45% の間なら 裏声orミックス（45% 以上 ミックス、25% 未満 裏声）。息漏れの 裏声、地声は変えない。
    無音から始まる 地声、0.2 秒以上続く 地声 は遅れなく出る。 */
 (function (root) {
 'use strict';
 const C = root.PMCore; if (!C || C.__improve) return;
-const R = C.REG, IM = { mixFromHz: C.RC.gateMinF0, qChest: C.RC.soundModel.vetoP, q2Chest: C.RC.headSplit.clearQ, denseFrac: 0.5, denseWin: 0.25, denseH1H2: -6, denseHEff: 5, blipSec: 0.2, brCpp: 2.2, brH1H2: 3, brWin: 0.25, brMinN: 8, uraQ: 0.2, orQ: 0.07, orMinHz: 330, orFalHEff: 2, hEffW: 4, liveSlack: 0.05, liveAny: true, liveChestOn: 2, dfHz: 320, dfDen: 0.33, dfOn: true, liveBlip: 0.05, sureAll: true, dfKeepChest: true, dfCpp: Infinity, dfCppQ: 0.05, dfChestFirst: true, leapOn: true, leapSt: 6, leapMin: 320, leapMax: 440, leapGap: 0.5, leapJoin: 0.2, leapJoinLive: 0.4, leapChestOnly: false };
+const R = C.REG, IM = { mixFromHz: C.RC.gateMinF0, qChest: C.RC.soundModel.vetoP, q2Chest: C.RC.headSplit.clearQ, denseFrac: 0.5, denseWin: 0.25, denseH1H2: -6, denseHEff: 5, blipSec: 0.2, brCpp: 2.2, brH1H2: 3, brWin: 0.25, brMinN: 8, uraQ: 0.2, orQ: 0.07, orMinHz: 330, orFalHEff: 2, hEffW: 4, liveSlack: 0.05, liveAny: true, liveChestOn: 2, dfHz: 320, dfDen: 0.33, dfOn: true, liveBlip: 0.05, sureAll: true, dfKeepChest: true, dfCpp: Infinity, dfCppQ: 0.05, dfChestFirst: true, leapOn: true, leapSt: 6, leapMin: 320, leapMax: 440, leapGap: 0.5, leapJoin: 0.2, leapJoinLive: 0.4, leapChestOnly: false, bdOn: true, bdLo: 0.25, bdHi: 0.45, bdQ: false };
 if (typeof process !== 'undefined' && process.env && process.env.IMP_OV) Object.assign(IM, JSON.parse(process.env.IMP_OV)); // 検証用（ブラウザでは使わない）
 C.__improve = IM;
 const isNon = (r) => r === R.mix || r === R.uraMix || r === R.falsetto || r === R.uraOrMix;
@@ -41,9 +42,12 @@ function dfUra(r0, qa, cpp) { if (IM.dfKeepChest && r0 === R.chest) return false
 function dfix(g, dense, r0, qa) { // dried flower 寄せ: 高さ dfHz 以上は 芯の強いミックスの音色が多ければ ミックス、それ以外は 裏声
   if (!IM.dfOn || !(g.hz >= IM.dfHz) || g.improved === 4) return;
   if (IM.dfChestFirst && r0 === R.chest) return;
-  if (dense >= IM.dfDen) { if (g.register !== R.mix && g.register !== R.uraMix) { g.register = R.mix; g.improved = 8; } }
+  if (IM.bdOn && bd(dense, qa)) { g.register = R.uraOrMix; g.improved = 11; return; }
+  if (dense >= (IM.bdOn ? IM.bdHi : IM.dfDen)) { if (g.register !== R.mix && g.register !== R.uraMix) { g.register = R.mix; g.improved = 8; } }
   else if (g.register !== R.falsetto && dfUra(r0, qa, g.__cpp)) { g.register = R.falsetto; g.improved = 9; }
 }
+// 裏声かミックスか際どい所: 芯の強い音色の割合が bdLo〜bdHi の間、または AI の裏声らしさが orQ〜uraQ の間 → 裏声orミックス
+function bd(dense, qa) { return (isFinite(dense) && dense >= IM.bdLo && dense < IM.bdHi) || (IM.bdQ && qa >= IM.orQ && qa < IM.uraQ); }
 function fix(g, pre, q, q2, dense, br) {
   if (!(g.hz > 0)) return;
   if (br && (g.register === R.chest || g.register === R.none || g.register === R.uraOrMix)) { g.register = R.falsetto; g.improved = 4; return; }
@@ -125,7 +129,7 @@ P.finalize = function (f) {
   else if (g.hz > 0 && qa >= IM.orQ && g.hz >= IM.orMinHz && g.register !== R.falsetto) { g.register = isFinite(he) && he <= IM.orFalHEff ? R.falsetto : R.uraOrMix; g.improved = 6; }
   else if (g.hz > 0 && g.register === R.chest && pre !== R.chest && g.hz >= IM.mixFromHz) { g.register = R.mix; g.improved = 1; }
   else if (g.hz > 0 && g.register === R.none && g.hz < IM.mixFromHz && (IM.dfOn ? !(qa >= IM.uraQ) : (qok && q <= IM.qChest))) { g.register = R.chest; g.improved = 2; }
-  if (IM.dfOn && g.hz >= IM.dfHz && g.improved !== 4 && bb && bb.d && !(IM.dfChestFirst && r0 === R.chest)) { const dd = frac(bb.d, i - w4, Math.min(i + 3, bb.d.length - 1)); if (dd >= IM.dfDen) { if (g.register !== R.mix && g.register !== R.uraMix) { g.register = R.mix; g.improved = 8; } } else if (g.register !== R.falsetto && dfUra(r0, qa, medW(bb.c, i - IM.hEffW, Math.min(i, bb.c.length - 1)))) { g.register = R.falsetto; g.improved = 9; } }
+  if (IM.dfOn && g.hz >= IM.dfHz && g.improved !== 4 && bb && bb.d && !(IM.dfChestFirst && r0 === R.chest)) { const dd = frac(bb.d, i - w4, Math.min(i + 3, bb.d.length - 1)); if (IM.bdOn && bd(dd, qa)) { g.register = R.uraOrMix; g.improved = 11; } else if (dd >= (IM.bdOn ? IM.bdHi : IM.dfDen)) { if (g.register !== R.mix && g.register !== R.uraMix) { g.register = R.mix; g.improved = 8; } } else if (g.register !== R.falsetto && dfUra(r0, qa, medW(bb.c, i - IM.hEffW, Math.min(i, bb.c.length - 1)))) { g.register = R.falsetto; g.improved = 9; } }
   const LP = this.__lp || (this.__lp = { cT: -9, cHz: 0, leap: false, lT: -9, m: 0 });
   if (IM.leapOn && g.hz > 0) {
     const mm = 69 + 12 * Math.log2(g.hz / 440);
