@@ -8,7 +8,7 @@ const MAX_SECONDS = 300, MAX_BYTES = 600 * 1024 * 1024;
 
 // ---------- iOS audio session (Safari 16.4+ navigator.audioSession; feature-detected, best effort) ----------
 const IMPROVE = new URLSearchParams(location.search).get('improve') === '1', IMPROVE_Q = IMPROVE ? '&improve=1' : ''; // 比較用の改良版（worker が improve.js を読む）
-if (IMPROVE) { const n = document.getElementById('variantName'), l = document.getElementById('variantLink'); if (n) n.textContent = '改良版（比較用）：低い地声・ミックスの判定を直した版'; if (l) { l.href = './'; l.textContent = 'iOS本番1.3.6と同じ判定に戻す'; } }
+if (IMPROVE) { const n = document.getElementById('variantName'), l = document.getElementById('variantLink'); if (n) n.textContent = '改良版（比較用）：低い地声・ミックス・息漏れ（裏声）の判定を直した版'; if (l) { l.href = './'; l.textContent = 'iOS本番1.3.6と同じ判定に戻す'; } }
 const IS_ANDROID = /Android/i.test(navigator.userAgent || ''); // Android の Chrome など
 document.documentElement.classList.toggle('android', IS_ANDROID);
 function setAudioSession(type) { try { if (navigator.audioSession && navigator.audioSession.type !== type) navigator.audioSession.type = type; } catch (e) { /* unsupported */ } }
@@ -42,7 +42,7 @@ function paintUsage(running = !!$('liveToggle').classList.contains('running')) {
   $('karaUsagePrompt').textContent=(free||plus) ? (free ? '無料版' : 'Plus') + 'でも、試作広告を1回見終えると採点を1回お試しいただけます。' : 'Plusではご利用いただけません。試作プランでFullに切り替えて確認できます。';
   file.refreshMix();
   $('karaReward').hidden=!(free||plus); $('previewPlan').value=s.tier;
-  if (tab==='karaoke' && access && !karaokeOpened) { karaokeOpened=true; $('karaFrame').src='karaoke/index.html?v=20261212ios136'; }
+  if (tab==='karaoke' && access && !karaokeOpened) { karaokeOpened=true; $('karaFrame').src='karaoke/index.html?v=20261212ios136b'; }
   if (!access && !karaokeResult && tab==='karaoke') karaPause();
 }
 const isKara = w => w===$('karaFrame').contentWindow;
@@ -456,7 +456,7 @@ const file = (() => {
   function runProcess(analysis, audio, onProgress) {
     return new Promise((resolve, reject) => {
       const my = ++job; pendingReject = reject;
-      if (!worker) worker = new Worker('worker.js?v=20261212ios136' + IMPROVE_Q);
+      if (!worker) worker = new Worker('worker.js?v=20261212ios136b' + IMPROVE_Q);
       worker.onmessage = (e) => {
         const m = e.data; if (my !== job) return;
         if (m.type === 'progress') onProgress(m.value, m.label);
@@ -971,7 +971,7 @@ const live = (() => {
       track.onended = () => stop('マイクが外れたので停止しました。つなぎ直してから「開始」を押してください。');
       devHandler = () => stop('マイクの接続が変わったので停止しました。もう一度「開始」を押してください。');
       if (navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange', devHandler);
-      worker = new Worker('worker.js?v=20261212ios136' + IMPROVE_Q); tl = new C.GaugeTimeline([], C.defaultRange(), false); tl.frames = [];
+      worker = new Worker('worker.js?v=20261212ios136b' + IMPROVE_Q); tl = new C.GaugeTimeline([], C.defaultRange(), false); tl.frames = [];
       worker.onmessage = (e) => { const m = e.data; if (m.type === 'liveFrames' && m.gen === my && running) tl.append(m.frames.map(([hz, register, sure]) => ({ hz, register: liveMixOn ? register : C.REG.none, uraSure: !!(liveMixOn && sure) }))); };
       worker.postMessage({ type: 'liveStart', rate: ctx.sampleRate, personal: samples.personal() });
       src = ctx.createMediaStreamSource(stream);
