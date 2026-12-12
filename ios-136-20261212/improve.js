@@ -10,14 +10,20 @@
    ③ 地声のチラつき: 裏声・ミックス・裏声orミックスの途中に 0.2 秒未満だけ出る 地声 は、前の判定のまま（リアルタイムは 地声 へ移るのに 0.2 秒続くことが必要）。
    ④ 息漏れが多い声（2026-12-12 追加）: 前後0.25秒の声の「響きのはっきりさ(cpp)」の中央値が 2.2 以下で、かつ「1倍音−2倍音(h1h2)」の中央値が +3 dB 以上
       （息の音が多くて、基本音だけが強い声）なら、どの高さでも 地声 にはせず 裏声 にする（地声・判定なし・裏声orミックス → 裏声）。
+   ⑤⑥ AIの裏声らしさ（2026-12-13 けんじょうさんの区間ラベル「dried flower」で検証して追加）: 本番は分離した声のAI(q)だけで 0.9 以上を 裏声 にするが、
+      アカペラや短い裏返りでは分離で崩れて q が低くなる。元の音のAI(q2) と大きい方 qa を使い、qa ≥ 0.2 → 裏声（どの高さでも）、
+      0.07 ≤ qa < 0.2 かつ 330 Hz 以上 → 倍音の多さ（高さ補正後・前後約0.05秒の中央値）が 2 dB 以下なら 裏声、それ以外は 裏声orミックス。
+      地声・ミックスの録音（4人分・約1.2万フレーム）では qa ≥ 0.2 は 0〜1.5%。
    無音から始まる 地声、0.2 秒以上続く 地声 は遅れなく出る。 */
 (function (root) {
 'use strict';
 const C = root.PMCore; if (!C || C.__improve) return;
-const R = C.REG, IM = { mixFromHz: C.RC.gateMinF0, qChest: C.RC.soundModel.vetoP, q2Chest: C.RC.headSplit.clearQ, denseFrac: 0.5, denseWin: 0.25, denseH1H2: -6, denseHEff: 5, blipSec: 0.2, brCpp: 2.2, brH1H2: 3, brWin: 0.25, brMinN: 8 };
+const R = C.REG, IM = { mixFromHz: C.RC.gateMinF0, qChest: C.RC.soundModel.vetoP, q2Chest: C.RC.headSplit.clearQ, denseFrac: 0.5, denseWin: 0.25, denseH1H2: -6, denseHEff: 5, blipSec: 0.2, brCpp: 2.2, brH1H2: 3, brWin: 0.25, brMinN: 8, uraQ: 0.2, orQ: 0.07, orMinHz: 330, orFalHEff: 2, hEffW: 4, liveSlack: 0.05, liveAny: true, liveChestOn: 5 };
+if (typeof process !== 'undefined' && process.env && process.env.IMP_OV) Object.assign(IM, JSON.parse(process.env.IMP_OV)); // 検証用（ブラウザでは使わない）
 C.__improve = IM;
 const isNon = (r) => r === R.mix || r === R.uraMix || r === R.falsetto || r === R.uraOrMix;
 function denseMix(f) { if (!(f.f0 > 0) || !isFinite(f.h1h2) || !isFinite(f.hrichDb)) return -1; return f.h1h2 <= IM.denseH1H2 && C.RegisterClassifier.hrichEffective(f) >= IM.denseHEff ? 1 : 0; }
+function medW(a, lo, hi) { const x = []; for (let k = Math.max(0, lo); k <= Math.min(a.length - 1, hi); k++) if (isFinite(a[k])) x.push(a[k]); return med(x); }
 function med(a) { a = a.filter(Number.isFinite).sort((x, y) => x - y); return a.length ? a[a.length >> 1] : NaN; }
 // 息漏れが多い声か: 窓の中の cpp（小さいほど 響きが濁る）と h1h2（大きいほど 基本音だけ強い）の中央値
 function breathy(cpp, h1h2, lo, hi) {
@@ -29,6 +35,9 @@ C.__improve.breathy = breathy;
 function fix(g, pre, q, q2, dense, br) {
   if (!(g.hz > 0)) return;
   if (br && (g.register === R.chest || g.register === R.none || g.register === R.uraOrMix)) { g.register = R.falsetto; g.improved = 4; return; }
+  const qa = Math.max(isFinite(q) ? q : 0, isFinite(q2) ? q2 : 0);
+  if (qa >= IM.uraQ) { g.register = R.falsetto; g.improved = 5; return; }
+  if (qa >= IM.orQ && g.hz >= IM.orMinHz && (g.register === R.chest || g.register === R.none || g.register === R.mix || g.register === R.uraOrMix)) { g.register = isFinite(IM.orFalHEff) && isFinite(g.__hEff) && g.__hEff <= IM.orFalHEff ? R.falsetto : R.uraOrMix; g.improved = 6; return; }
   if (g.register === R.chest && pre !== R.chest && g.hz >= IM.mixFromHz) { g.register = isFinite(q2) && q2 > IM.q2Chest ? R.uraOrMix : R.mix; g.improved = 1; return; }
   if (g.register === R.none && g.hz < IM.mixFromHz && q <= IM.qChest && !(isFinite(q2) && q2 > IM.q2Chest) && !(dense >= IM.denseFrac)) { g.register = R.chest; g.improved = 2; }
 }
@@ -39,12 +48,12 @@ C.attachRegister = function (frames, mono, onProgress, personal, sound, beforeGa
   if (!sound || !sound.p || !out.length) return out;
   // 本番と同じ声区の計算を、AIなしでもう一度（地声がAIで作られたか、声区の計算で出たかを見分けるため）
   const cl = new C.RegisterClassifier(44100, personal && personal.yinMinHz ? { yinMinHz: personal.yinMinHz } : null);
-  const sm = new C.Smoother(personal || null), states = [], dense = [], bc = [], bh = [];
-  const n = cl.frameLength; for (let s = 0; s < mono.length - n; s += cl.hop) { const f = cl.features(mono, s, false); states.push(sm.push(C.frameValue(personal || null, f), f.f0, f.breathDb, f.relaxedF0)); dense.push(denseMix(f)); const ok = f.f0 > 0 && f.rmsDb > -50; bc.push(ok ? f.cpp8k : NaN); bh.push(ok ? f.h1h2 : NaN); }
+  const sm = new C.Smoother(personal || null), states = [], dense = [], bc = [], bh = [], hE = [];
+  const n = cl.frameLength; for (let s = 0; s < mono.length - n; s += cl.hop) { const f = cl.features(mono, s, false); states.push(sm.push(C.frameValue(personal || null, f), f.f0, f.breathDb, f.relaxedF0)); dense.push(denseMix(f)); hE.push(f.f0 > 0 ? C.RegisterClassifier.hrichEffective(f) : NaN); const ok = f.f0 > 0 && f.rmsDb > -50; bc.push(ok ? f.cpp8k : NaN); bh.push(ok ? f.h1h2 : NaN); }
   const first = (n / 2) / 44100, hop = cl.hop / 44100, raw = sound.p2 ? { t0: sound.t0, hop: sound.hop, p: sound.p2 } : null;
   for (const g of out) {
     const i = Math.floor((g.seconds - first) / hop + 1e-9), pre = i >= 0 && i < states.length ? states[i] : R.none;
-    const w = Math.round(IM.denseWin / hop);
+    const w = Math.round(IM.denseWin / hop); g.__hEff = medW(hE, i - IM.hEffW, i + IM.hEffW);
     fix(g, pre, C.soundQ(sound, g.seconds), raw ? C.soundQ(raw, g.seconds) : NaN, frac(dense, i - w, i + w), breathy(bc, bh, i - w, i + w));
   }
   // ③ 地声のチラつき（0.2秒未満、前後が 裏声・ミックス系）
@@ -64,7 +73,7 @@ C.attachRegister = function (frames, mono, onProgress, personal, sound, beforeGa
 const RF = C.RegisterClassifier.prototype.features;
 C.RegisterClassifier.prototype.features = function (mono, s, live) {
   const f = RF.apply(this, arguments);
-  if (live === true) { const b = this.__br || (this.__br = { c: [], h: [] }), ok = f.f0 > 0 && f.rmsDb > -50; b.c.push(ok ? f.cpp8k : NaN); b.h.push(ok ? f.h1h2 : NaN); }
+  if (live === true) { const b = this.__br || (this.__br = { c: [], h: [] }), ok = f.f0 > 0 && f.rmsDb > -50; b.c.push(ok ? f.cpp8k : NaN); b.h.push(ok ? f.h1h2 : NaN); (b.e || (b.e = [])).push(f.f0 > 0 ? C.RegisterClassifier.hrichEffective(f) : NaN); }
   return f;
 };
 const P = C.LivePitchStream.prototype, fin = P.finalize;
@@ -72,19 +81,31 @@ P.finalize = function (f) {
   const g = fin.call(this, f);
   if (!g || !this.sound) return g;
   const t = f.seconds, i = Math.floor((t - this.firstCenter) / this.stateHop + 1e-9), pre = i >= 0 && i < this.states.length ? this.states[i] : R.none;
-  const q = C.soundQ(this.sound, t), stale = C.soundQ.stale;
+  const q = C.soundQ(this.sound, t), stale = C.soundQ.stale, staleFrom = C.soundQ.staleFrom;
+  // 本番と同じ考え方: 少し前の窓（stale）は、同じ音がその窓の時刻から続いている時だけ使う
+  // 「同じ音」は高さのつながりで見る（本番の音の長さ nage は 387 Hz 未満では数えないため、低い声では使えない）
+  const run = this.__run || (this.__run = { start: -9, lastT: -9, midi: 0 });
+  if (g.hz > 0) { const m = 69 + 12 * Math.log2(g.hz / 440); if (!(t - run.lastT <= 0.06 && Math.abs(m - run.midi) <= 1.5)) run.start = t; run.midi = t - run.lastT <= 0.06 && Math.abs(m - run.midi) <= 1.5 ? run.midi * 0.7 + m * 0.3 : m; run.lastT = t; }
+  // リアルタイムのAIの窓は約0.3秒遅れて届くので、窓の中心が今の音の中にあれば使う
+  const qok = !stale || IM.liveAny || (g.hz > 0 && run.start <= staleFrom + IM.liveSlack);
   const dense = this.__dense || (this.__dense = []);
   // 芯の強いミックスの音色（このフレームだけ再計算はしない: headDense と同じ窓の features は保持していないので、
   // リアルタイムでは ① と ③ のみ。② は AI がはっきり地声で 古い窓でない時だけ）
   const bb = this.cl && this.cl.__br, w4 = Math.round(IM.brWin / this.stateHop);
+  const qa = qok && isFinite(q) ? q : 0, he = bb && bb.e ? medW(bb.e, i - IM.hEffW, Math.min(i + IM.hEffW, bb.e.length - 1)) : NaN;
   if (g.hz > 0 && bb && (g.register === R.chest || g.register === R.none || g.register === R.uraOrMix) && breathy(bb.c, bb.h, i - w4, Math.min(i + 10, bb.c.length - 1))) { g.register = R.falsetto; g.improved = 4; }
+  else if (g.hz > 0 && qa >= IM.uraQ) { g.register = R.falsetto; g.improved = 5; }
+  else if (g.hz > 0 && qa >= IM.orQ && g.hz >= IM.orMinHz && g.register !== R.falsetto) { g.register = isFinite(he) && he <= IM.orFalHEff ? R.falsetto : R.uraOrMix; g.improved = 6; }
   else if (g.hz > 0 && g.register === R.chest && pre !== R.chest && g.hz >= IM.mixFromHz) { g.register = R.mix; g.improved = 1; }
-  else if (g.hz > 0 && g.register === R.none && g.hz < IM.mixFromHz && !stale && q <= IM.qChest) { g.register = R.chest; g.improved = 2; }
-  const h = this.__hold || (this.__hold = { last: R.none, n: 0, lastT: -9 });
+  else if (g.hz > 0 && g.register === R.none && g.hz < IM.mixFromHz && qok && q <= IM.qChest) { g.register = R.chest; g.improved = 2; }
+  // ③ リアルタイム: 裏声・ミックス系の直後 0.2 秒以内の 地声 は前の判定のまま（その後も 地声 なら 地声 に変わる）
+  //    地声 は 約0.1秒（liveChestOn フレーム）続いてから出す（一瞬だけの 地声 を出さない）
+  const h = this.__hold || (this.__hold = { last: R.none, nonT: -9, cn: 0, cT: -9 });
   if (g.hz > 0) {
-    if (g.register === R.chest && isNon(h.last) && t - h.lastT < 0.1) { h.n++; if (h.n < Math.round(IM.blipSec / 0.02)) { g.register = h.last; g.improved = 3; } else h.last = R.chest; }
-    else { h.n = 0; if (g.register !== R.none) h.last = g.register; }
-    h.lastT = t;
+    if (g.register === R.chest) { h.cn = t - h.cT <= 0.06 ? h.cn + 1 : 1; h.cT = t; } else if (g.register !== R.none) h.cn = 0;
+    if (g.register === R.chest && isNon(h.last) && t - h.nonT < IM.blipSec) { g.register = h.last; g.improved = 3; }
+    else if (g.register === R.chest && h.cn < IM.liveChestOn && h.last !== R.chest) { g.register = R.none; g.improved = 7; }
+    else if (g.register !== R.none) { h.last = g.register; if (isNon(g.register)) h.nonT = t; }
   }
   return g;
 };
